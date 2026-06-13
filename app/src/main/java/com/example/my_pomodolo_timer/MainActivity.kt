@@ -17,14 +17,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.my_pomodolo_timer.timer.AlarmPlayer
+import com.example.my_pomodolo_timer.timer.TimerEvent
 import com.example.my_pomodolo_timer.timer.TimerPhase
+import com.example.my_pomodolo_timer.timer.TimerSound
+import com.example.my_pomodolo_timer.timer.TimerSoundPlayer
 import com.example.my_pomodolo_timer.timer.TimerViewModel
 import com.example.my_pomodolo_timer.ui.TimerScreen
 import com.example.my_pomodolo_timer.ui.theme.MypomodolotimerTheme
@@ -48,23 +49,27 @@ class MainActivity : ComponentActivity() {
                 // 動作中のみ画面をスリープさせない(常時表示)
                 KeepScreenOn(enabled = state.phase == TimerPhase.RUNNING)
 
-                // ステップ切替・完了イベントでアラーム音を鳴らし、画面を一瞬フラッシュさせる
-                val context = LocalContext.current
-                val alarmPlayer = remember { AlarmPlayer(context) }
-                DisposableEffect(alarmPlayer) {
-                    onDispose { alarmPlayer.release() }
+                // イベント種別に応じて合成音を鳴らし、切替/完了では画面も一瞬フラッシュさせる
+                val player = remember { TimerSoundPlayer() }
+                DisposableEffect(player) {
+                    onDispose { player.release() }
                 }
                 var flashSignal by remember { mutableIntStateOf(0) }
                 // ライフサイクル(STARTED)に連動して、イベント購読とtickをまとめて制御する。
                 // 復帰直後のcatch-up(背面中に過ぎた境界)はViewModel側で鳴らさないため、emitは
                 // 購読が安定しているフォアグラウンドのリアルタイム境界のみ。購読開始順のレースは起きない。
-                // 背面(STOPPED)に回ったらブロックごとキャンセルされ、tickを止め、鳴っている最中のアラームも止める。
-                LaunchedEffect(viewModel, lifecycle, alarmPlayer) {
+                // 背面(STOPPED)に回ったらブロックごとキャンセルされ、tickを止め、鳴っている最中の音も止める。
+                LaunchedEffect(viewModel, lifecycle, player) {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         launch {
-                            viewModel.events.collect {
-                                alarmPlayer.play()
-                                flashSignal++
+                            viewModel.events.collect { event ->
+                                when (event) {
+                                    // カウントダウンは音のみ(毎秒フラッシュは目障りなので出さない)
+                                    TimerEvent.Countdown -> player.play(TimerSound.COUNTDOWN)
+                                    TimerEvent.WorkFinished -> { player.play(TimerSound.WORK_END); flashSignal++ }
+                                    TimerEvent.BreakFinished -> { player.play(TimerSound.BREAK_END); flashSignal++ }
+                                    TimerEvent.Finished -> { player.play(TimerSound.FINISHED); flashSignal++ }
+                                }
                             }
                         }
                         viewModel.onForeground()
@@ -72,7 +77,7 @@ class MainActivity : ComponentActivity() {
                             awaitCancellation()
                         } finally {
                             viewModel.onBackground()
-                            alarmPlayer.stop()
+                            player.stop()
                         }
                     }
                 }

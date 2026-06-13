@@ -22,10 +22,14 @@ import kotlinx.coroutines.launch
 
 enum class TimerPhase { IDLE, RUNNING, PAUSED, FINISHED }
 
-/** ステップ切替・完了を一度だけ知らせるワンショットイベント(アラーム音・画面フラッシュのトリガ)。 */
+/** 音・画面フラッシュのトリガとなるワンショットイベント。いずれも時間切れによる自動遷移でのみ発行する。 */
 sealed interface TimerEvent {
-    /** 時間切れで自動的に次ステップへ進んだ */
-    data object StepChanged : TimerEvent
+    /** 作業ステップ終了の5秒前からの毎秒カウントダウン */
+    data object Countdown : TimerEvent
+    /** 作業の時間切れ(→休憩) */
+    data object WorkFinished : TimerEvent
+    /** 休憩の時間切れ=作業開始(→作業)。「ピーン」 */
+    data object BreakFinished : TimerEvent
     /** 全ステップ×周回を消化して完了した */
     data object Finished : TimerEvent
 }
@@ -68,6 +72,9 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** IDLE/PAUSED中の残り時間。RUNNING中はendAtMillisが基準 */
     private var remainingMillis: Long = preset.steps.first().durationSeconds * 1000L
     private var endAtMillis: Long = 0L
+
+    /** 直近でカウントダウン音を鳴らした残り秒。同じ秒での重複発行を防ぐ(pause/resume・復帰をまたいでも保持) */
+    private var lastCountdownSecond: Int = -1
 
     init {
         // プロセス死からの復元(同一ブート内ならelapsedRealtime基準のendAtMillisがそのまま使える)
@@ -132,13 +139,15 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     private fun launchTick() {
         if (tickJob?.isActive == true) return
         tickJob = viewModelScope.launch {
-            // 起動直後に既に時間切れのステップ(=背面中に経過した分)はアラームを鳴らさない。
+            // 起動直後に既に時間切れのステップ(=背面中に経過した分)は鳴らさない。
             // 過ぎた境界の通知はノイズで、購読確立前のemit取りこぼし(レース)も招くため、
             // 購読中のリアルタイムな境界だけを鳴らす。
             var catchingUp = true
             while (isActive) {
                 val remaining = endAtMillis - nowMillis()
                 if (remaining <= 0L) {
+                    // 終了するステップの種別で鳴らす音を出し分ける(作業終了 / 休憩終了=作業開始)
+                    val endedType = _uiState.value.stepType
                     // 次ステップの終了時刻は前ステップの終了時刻起点で計算し、
                     // バックグラウンド復帰時は経過した分だけ複数ステップを一気に消化する
                     if (!advance(baseEndAt = endAtMillis)) {
@@ -147,13 +156,33 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                     }
                     // 着地ステップ(残り>0)へ来たらcatch-up終了。以後のリアルタイムな境界のみ鳴らす
                     if (endAtMillis - nowMillis() > 0L) {
-                        if (!catchingUp) _events.tryEmit(TimerEvent.StepChanged)
+                        if (!catchingUp) {
+                            _events.tryEmit(
+                                if (endedType == StepType.WORK) TimerEvent.WorkFinished
+                                else TimerEvent.BreakFinished
+                            )
+                        }
                         catchingUp = false
                     }
                 } else {
                     catchingUp = false
                     remainingMillis = remaining
                     publishRemaining(remaining)
+                    // 作業ステップ(カウントダウン秒数より長いもの)の残り5..1秒で毎秒カウントダウン音。
+                    // 短い作業ステップを除外することで、遷移音(ピーン等)との衝突やskip直後の発音を防ぐ
+                    val state = _uiState.value
+                    val sec = toDisplaySeconds(remaining)
+                    if (state.stepType == StepType.WORK &&
+                        state.stepDurationSeconds > COUNTDOWN_FROM_SECONDS &&
+                        sec in 1..COUNTDOWN_FROM_SECONDS
+                    ) {
+                        if (sec != lastCountdownSecond) {
+                            lastCountdownSecond = sec
+                            _events.tryEmit(TimerEvent.Countdown)
+                        }
+                    } else {
+                        lastCountdownSecond = -1
+                    }
                     delay(TICK_INTERVAL_MILLIS)
                 }
             }
@@ -190,6 +219,8 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                 nextStep = nextStepAfter(nextIndex, nextRepeat),
             )
         }
+        // ステップが変わったらカウントダウン追跡をリセット(新ステップで5..1秒を改めて鳴らす)
+        lastCountdownSecond = -1
         persist()
         return true
     }
@@ -211,6 +242,7 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     private fun resetInternal() {
         remainingMillis = preset.steps.first().durationSeconds * 1000L
         endAtMillis = 0L
+        lastCountdownSecond = -1
         _uiState.value = initialState()
         persist()
     }
@@ -308,6 +340,9 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
 
     companion object {
         private const val TICK_INTERVAL_MILLIS = 100L
+
+        /** 作業終了の何秒前からカウントダウン音を鳴らすか */
+        private const val COUNTDOWN_FROM_SECONDS = 5
 
         private const val KEY_PHASE = "timer_phase"
         private const val KEY_STEP_INDEX = "timer_step_index"
