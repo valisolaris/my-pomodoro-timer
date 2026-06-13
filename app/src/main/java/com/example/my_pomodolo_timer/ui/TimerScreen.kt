@@ -1,6 +1,9 @@
 package com.example.my_pomodolo_timer.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -26,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -48,19 +54,44 @@ fun TimerScreen(
     onReset: () -> Unit,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier,
+    /** ステップ切替・完了のたびにインクリメントされる値。変化を検知して画面を一瞬フラッシュさせる */
+    flashSignal: Int = 0,
 ) {
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-    ) {
-        // 横長(タブレット横向きなど)では左右2カラム、縦長では1カラムに切り替える。
-        // Android 16の大画面では向き固定が無視されるため、どちらの向きでも崩れないようにする
-        if (maxWidth > maxHeight) {
-            LandscapeLayout(state, onStart, onPause, onReset, onSkip)
-        } else {
-            PortraitLayout(state, onStart, onPause, onReset, onSkip)
+    // 音を消していてもステップの切り替わりが一目でわかるよう、現在のステップ色で短く点滅させる
+    val flashColor = when (state.stepType) {
+        StepType.WORK -> MaterialTheme.colorScheme.primary
+        StepType.BREAK -> MaterialTheme.colorScheme.secondary
+    }
+    val flashAlpha = remember { Animatable(0f) }
+    LaunchedEffect(flashSignal) {
+        // 初期コンポーズ(flashSignal==0)では光らせない
+        if (flashSignal > 0) {
+            flashAlpha.snapTo(FLASH_PEAK_ALPHA)
+            flashAlpha.animateTo(0f, animationSpec = tween(FLASH_DURATION_MILLIS))
         }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+        ) {
+            // 横長(タブレット横向きなど)では左右2カラム、縦長では1カラムに切り替える。
+            // Android 16の大画面では向き固定が無視されるため、どちらの向きでも崩れないようにする
+            if (maxWidth > maxHeight) {
+                LandscapeLayout(state, onStart, onPause, onReset, onSkip)
+            } else {
+                PortraitLayout(state, onStart, onPause, onReset, onSkip)
+            }
+        }
+        // alphaはgraphicsLayer内(描画フェーズ)で読むので、アニメ中も画面全体は再コンポーズされない
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = flashAlpha.value }
+                .background(flashColor),
+        )
     }
 }
 
@@ -305,6 +336,12 @@ private fun stepTypeLabel(type: StepType): String = stringResource(
 
 private fun formatSeconds(totalSeconds: Int): String =
     String.format(Locale.ROOT, "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+
+/** フラッシュの最大不透明度。常時表示で目障りにならない程度の薄さに抑える */
+private const val FLASH_PEAK_ALPHA = 0.35f
+
+/** フラッシュが消えるまでの時間(ミリ秒) */
+private const val FLASH_DURATION_MILLIS = 450
 
 private fun previewState() = TimerUiState(
     phase = TimerPhase.RUNNING,
