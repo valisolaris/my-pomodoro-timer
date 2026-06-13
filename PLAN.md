@@ -152,3 +152,7 @@
     - SoundPool版のCodexレビューで指摘を反映: 全SoundPool操作・状態を単一ロックで直列化(解放競合解消)、一時ファイル名にinstanceTag付与、`OnLoadCompleteListener`成功時のみ`readyIds`登録、失敗経路でファイル削除
     - エミュレータでは音の途切れ・タイミングずれが残るが、ユーザー判断で**実機での最終確認(ステップ4)に回して先へ進む**。コード面のレビューはクローズ可
   - 2026-06-13: ステップ2を**コードベースでクローズ**。音の最終的な鳴り方は実機確認で評価し、必要に応じて調整
+- 2026-06-13: ステップ3に着手。サブスライスに分割して進行:
+  - **データ層(コミット 28591bc)**: `Preset` に id/taskName 追加・`@Serializable` 化、`validate()`(名前必須・ステップ1〜30・繰り返し1〜99・0秒禁止)、`DefaultPresets`。永続化 `PresetRepository`(DataStore Preferences)/`PresetSerializer`/`PresetMutations`(upsert·delete·reorder 純粋関数)。ユニットテスト3本。Codex指摘5件中4件採用(decodeをnull化し破損時はデフォルト退避/select存在ガード/reorder重複除去/`dataStore.data`のIOException catch)、id無し旧JSONの後方互換1件は永続化を本コミットで新規導入のため見送り
+  - **3a(VM↔リポジトリ連携+プリセット切替)**: Navigation Compose導入(timer/presets)。`TimerViewModel` をリポジトリ駆動化し、`combine(presets, selectedPresetId)` でアクティブプリセットを解決、別IDへ切り替わったら新プリセット先頭へリセット(ユーザー確定: **いつでも切替可・リセット**)。プロセス死復元用に `SavedStateHandle` へプリセットJSONスナップショットを保存。`PresetsViewModel`/`PresetsScreen` 新設。タイマーVM・音・ライフサイクル連動を**NavHost上(Activityスコープ)**に置き遷移中も継続。Codex指摘4件: 高(select書き込みがpop後にキャンセルされ得る)→`TimerViewModel.selectPreset`(Activityスコープ)へ移管、中(初回解決前の開始)→`presetResolved` ガード、低(戻り時の誤フラッシュ)→基準値化、を採用。中1件(同一IDで内容変更時のuiState再構築)は編集機能のある**3bへ繰延**
+  - **残り(3b)**: プリセット編集画面(ステップ追加/削除/並べ替え・分:秒入力・繰り返し)、タスク名入力、新規作成。**クローズ前にデータ層+3a+3bの最終差分をCodex再レビュー**(手順6)

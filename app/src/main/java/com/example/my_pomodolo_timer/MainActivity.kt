@@ -23,15 +23,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.my_pomodolo_timer.data.PresetRepository
+import com.example.my_pomodolo_timer.presets.PresetsViewModel
 import com.example.my_pomodolo_timer.timer.TimerEvent
 import com.example.my_pomodolo_timer.timer.TimerPhase
 import com.example.my_pomodolo_timer.timer.TimerSound
 import com.example.my_pomodolo_timer.timer.TimerSoundPlayer
 import com.example.my_pomodolo_timer.timer.TimerViewModel
+import com.example.my_pomodolo_timer.ui.PresetsScreen
 import com.example.my_pomodolo_timer.ui.TimerScreen
 import com.example.my_pomodolo_timer.ui.theme.MypomodolotimerTheme
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+
+private object Routes {
+    const val TIMER = "timer"
+    const val PRESETS = "presets"
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +54,13 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MypomodolotimerTheme {
-                val viewModel: TimerViewModel = viewModel()
+                val context = LocalContext.current
+                // DataStoreはプロセス単一。Activityスコープで1つ生成し各ViewModelのファクトリへ渡す
+                val repository = remember { PresetRepository(context.applicationContext) }
+
+                // タイマーVM・音・ライフサイクル連動はNavHostより上(Activityスコープ)に置く。
+                // これによりプリセット画面へ遷移してもタイマーは動き続け、通知も途切れない
+                val viewModel: TimerViewModel = viewModel(factory = TimerViewModel.factory(repository))
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 val lifecycle = this@MainActivity.lifecycle
 
@@ -51,7 +68,6 @@ class MainActivity : ComponentActivity() {
                 KeepScreenOn(enabled = state.phase == TimerPhase.RUNNING)
 
                 // イベント種別に応じて合成音を鳴らし、切替/完了では画面も一瞬フラッシュさせる
-                val context = LocalContext.current
                 val player = remember { TimerSoundPlayer(context) }
                 DisposableEffect(player) {
                     onDispose { player.release() }
@@ -84,16 +100,36 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    TimerScreen(
-                        state = state,
-                        onStart = viewModel::start,
-                        onPause = viewModel::pause,
-                        onReset = viewModel::reset,
-                        onSkip = viewModel::skip,
-                        flashSignal = flashSignal,
-                        modifier = Modifier.padding(innerPadding),
-                    )
+                val navController = rememberNavController()
+                NavHost(navController = navController, startDestination = Routes.TIMER) {
+                    composable(Routes.TIMER) {
+                        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                            TimerScreen(
+                                state = state,
+                                onStart = viewModel::start,
+                                onPause = viewModel::pause,
+                                onReset = viewModel::reset,
+                                onSkip = viewModel::skip,
+                                onOpenPresets = { navController.navigate(Routes.PRESETS) },
+                                flashSignal = flashSignal,
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+                    }
+                    composable(Routes.PRESETS) {
+                        val presetsViewModel: PresetsViewModel =
+                            viewModel(factory = PresetsViewModel.factory(repository))
+                        val presetsState by presetsViewModel.uiState.collectAsStateWithLifecycle()
+                        PresetsScreen(
+                            state = presetsState,
+                            onSelect = { id ->
+                                // 選択の永続化はActivityスコープのタイマーVMで行う(presets画面のpop後も中断されない)
+                                viewModel.selectPreset(id)
+                                navController.popBackStack()
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }

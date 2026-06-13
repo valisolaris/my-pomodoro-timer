@@ -10,4 +10,8 @@
     <string name="pause_button">一時停止</string>
     <string name="reset_button">リセット</string>
     <string name="skip_button">スキップ</string>
+    <string name="open_presets_button">プリセット</string>
+    <string name="presets_title">プリセット</string>
+    <string name="back_button">戻る</string>
+    <string name="preset_summary">%1$dステップ ・ %2$d周</string>
 </resources>

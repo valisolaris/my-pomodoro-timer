@@ -21,9 +21,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +58,8 @@ fun TimerScreen(
     onReset: () -> Unit,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier,
+    /** プリセット選択画面を開く */
+    onOpenPresets: () -> Unit = {},
     /** ステップ切替・完了のたびにインクリメントされる値。変化を検知して画面を一瞬フラッシュさせる */
     flashSignal: Int = 0,
 ) {
@@ -63,9 +69,12 @@ fun TimerScreen(
         StepType.BREAK -> MaterialTheme.colorScheme.secondary
     }
     val flashAlpha = remember { Animatable(0f) }
+    // (再)コンポーズ時点のflashSignalを基準にし、この画面の表示中に実際に増えたときだけ光らせる。
+    // プリセット画面から戻ってTimerScreenが再生成された際、過去イベントの値で誤フラッシュするのを防ぐ
+    var lastFlashSignal by remember { mutableIntStateOf(flashSignal) }
     LaunchedEffect(flashSignal) {
-        // 初期コンポーズ(flashSignal==0)では光らせない
-        if (flashSignal > 0) {
+        if (flashSignal != lastFlashSignal) {
+            lastFlashSignal = flashSignal
             flashAlpha.snapTo(FLASH_PEAK_ALPHA)
             flashAlpha.animateTo(0f, animationSpec = tween(FLASH_DURATION_MILLIS))
         }
@@ -92,6 +101,18 @@ fun TimerScreen(
                 .graphicsLayer { alpha = flashAlpha.value }
                 .background(flashColor),
         )
+        // プリセット選択への導線。中央レイアウトを崩さないよう右上に重ねる(フラッシュより前面)
+        TextButton(
+            onClick = onOpenPresets,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.open_presets_button),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
     }
 }
 

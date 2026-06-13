@@ -3,9 +3,14 @@ package com.example.my_pomodolo_timer.timer
 import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.my_pomodolo_timer.data.PresetRepository
+import com.example.my_pomodolo_timer.data.PresetSerializer
+import com.example.my_pomodolo_timer.model.DefaultPresets
 import com.example.my_pomodolo_timer.model.Preset
-import com.example.my_pomodolo_timer.model.SamplePreset
 import com.example.my_pomodolo_timer.model.StepType
 import com.example.my_pomodolo_timer.model.TimerStep
 import kotlinx.coroutines.Job
@@ -16,6 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -53,9 +59,13 @@ data class TimerUiState(
     val nextStep: TimerStep?,
 )
 
-class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
+class TimerViewModel(
+    private val savedState: SavedStateHandle,
+    private val repository: PresetRepository,
+) : ViewModel() {
 
-    private val preset: Preset = SamplePreset
+    /** 現在駆動しているプリセット。リポジトリの選択状態に追従して差し替わる(差し替え時は先頭へリセット)。 */
+    private var preset: Preset = DefaultPresets.first()
 
     /** 経過時間はelapsedRealtime基準で計算し、tick累積によるドリフトを避ける */
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime
@@ -76,12 +86,63 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** 直近でカウントダウン音を鳴らした残り秒。同じ秒での重複発行を防ぐ(pause/resume・復帰をまたいでも保持) */
     private var lastCountdownSecond: Int = -1
 
+    /** リポジトリからアクティブプリセットを一度でも解決したか。解決前の開始操作を無視するために使う。 */
+    private var presetResolved: Boolean = false
+
     init {
-        // プロセス死からの復元(同一ブート内ならelapsedRealtime基準のendAtMillisがそのまま使える)
+        // プロセス死からの復元。アクティブプリセットのスナップショットを先に戻し、
+        // 以降のタイマー位置復元がこのpresetを基準にできるようにする(リポジトリは非同期のため待たない)
+        savedState.get<String>(KEY_PRESET_JSON)
+            ?.let { PresetSerializer.decode(it)?.firstOrNull() }
+            ?.let { preset = it }
         restore()
+        // 選択中プリセットの解決を購読する。別プリセットへ切り替わったら先頭へリセットする
+        viewModelScope.launch {
+            activePresetFlow().collect(::onActivePresetResolved)
+        }
+    }
+
+    /** リポジトリの一覧と選択IDから「いま動かすべきプリセット」を解決する(未選択や不明IDは先頭)。 */
+    private fun activePresetFlow() =
+        combine(repository.presets, repository.selectedPresetId) { presets, selectedId ->
+            presets.firstOrNull { it.id == selectedId }
+                ?: presets.firstOrNull()
+                ?: DefaultPresets.first()
+        }
+
+    /**
+     * 解決されたアクティブプリセットを反映する。
+     * 同一IDなら参照だけ更新し、復元済み/動作中のタイマー状態は維持。別IDなら新プリセットの先頭へリセット。
+     */
+    private fun onActivePresetResolved(resolved: Preset) {
+        presetResolved = true
+        if (resolved.id == preset.id) {
+            // ステップ3aでは編集機能が無く内容は不変なので、参照更新のみで安全。
+            // ステップ3bで編集を入れる際は、同一IDでも内容差分があればuiState/位置/残り時間の
+            // 再構築(動作中はセッション維持の可否を含む)をここで扱う必要がある
+            preset = resolved
+            persist()
+        } else {
+            switchTo(resolved)
+        }
+    }
+
+    /** プリセット選択画面からの選択を永続化する。viewModelScopeはActivityスコープで遷移・構成変更でも中断されない。 */
+    fun selectPreset(id: String) {
+        viewModelScope.launch { repository.select(id) }
+    }
+
+    /** プリセットを差し替え、新プリセットの先頭(IDLE)へリセットする。 */
+    private fun switchTo(newPreset: Preset) {
+        preset = newPreset
+        stopTicking()
+        resetInternal()
     }
 
     fun start() {
+        // アクティブプリセットの初回解決前は、誤って旧(デフォルト)プリセットで開始しないよう無視する。
+        // 解決はinit直後にDataStoreから即時に行われるため、待たされるのはコールド起動直後のごく短時間のみ
+        if (!presetResolved) return
         val phase = _uiState.value.phase
         if (phase == TimerPhase.RUNNING) return
         if (phase == TimerPhase.FINISHED) {
@@ -296,6 +357,8 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         savedState[KEY_REPEAT] = state.currentRepeat
         savedState[KEY_END_AT] = endAtMillis
         savedState[KEY_REMAINING] = remainingMillis
+        // アクティブプリセットのスナップショット。復元をリポジトリの非同期読み出しに依存させない
+        savedState[KEY_PRESET_JSON] = PresetSerializer.encode(listOf(preset))
     }
 
     /** SavedStateHandleから状態を復元する。保存がなければ初期状態のまま。 */
@@ -349,5 +412,11 @@ class TimerViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         private const val KEY_REPEAT = "timer_repeat"
         private const val KEY_END_AT = "timer_end_at"
         private const val KEY_REMAINING = "timer_remaining"
+        private const val KEY_PRESET_JSON = "timer_preset_json"
+
+        /** [repository] を注入しつつ SavedStateHandle を受け取るための ViewModel ファクトリ。 */
+        fun factory(repository: PresetRepository) = viewModelFactory {
+            initializer { TimerViewModel(createSavedStateHandle(), repository) }
+        }
     }
 }
