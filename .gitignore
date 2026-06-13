@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# IDE設定一式(個人環境依存のためコミットしない)
+/.idea/

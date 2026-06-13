@@ -1,3 +1,13 @@
 <resources>
-    <string name="app_name">my-pomodolo-timer</string>
+    <string name="app_name">My Pomodolo Timer</string>
+    <string name="work_label">作業</string>
+    <string name="break_label">休憩</string>
+    <string name="finished_label">おつかれさま</string>
+    <string name="step_position">ステップ %1$d/%2$d ・ %3$d周目/%4$d周</string>
+    <string name="next_step">次: %1$s %2$s</string>
+    <string name="last_step">最後のステップ</string>
+    <string name="start_button">スタート</string>
+    <string name="pause_button">一時停止</string>
+    <string name="reset_button">リセット</string>
+    <string name="skip_button">スキップ</string>
 </resources>
