@@ -5,11 +5,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
 // 常時表示前提のダーク固定テーマ(ライト/動的カラーは使わない)
+// primary=作業(青/Cool)、secondary=休憩(暖色/Warm)。リング色はstepTypeで切り替える
 private val DarkColorScheme = darkColorScheme(
-    primary = WorkAccent,
-    onPrimary = OnWorkAccent,
-    secondary = BreakAccent,
-    onSecondary = OnBreakAccent,
+    primary = CoolAccent,
+    onPrimary = OnCoolAccent,
+    secondary = WarmAccent,
+    onSecondary = OnWarmAccent,
     background = DarkBackground,
     onBackground = TextPrimary,
     surface = DarkSurface,

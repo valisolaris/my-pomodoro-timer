@@ -143,6 +143,11 @@ private fun TitleText(text: String) {
 
 @Composable
 private fun TimerRingSection(state: TimerUiState, modifier: Modifier = Modifier) {
+    // 作業=青(primary) / 休憩=暖色(secondary)でリング色を切り替える
+    val ringColor = when (state.stepType) {
+        StepType.WORK -> MaterialTheme.colorScheme.primary
+        StepType.BREAK -> MaterialTheme.colorScheme.secondary
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.aspectRatio(1f),
@@ -151,8 +156,7 @@ private fun TimerRingSection(state: TimerUiState, modifier: Modifier = Modifier)
             // 進捗はViewModelが残り時間から算出済み(ステップ境界で1fへ戻る)。
             // 描画フェーズで読むことで、更新ごとの再コンポーズを避ける
             progress = { state.progress },
-            // 作業/休憩での色の切り替えはステップ2で対応
-            ringColor = MaterialTheme.colorScheme.primary,
+            ringColor = ringColor,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.fillMaxSize(),
         )
@@ -202,7 +206,8 @@ private fun TimerRing(
             drawArc(
                 color = ringColor,
                 startAngle = -90f,
-                sweepAngle = sweep,
+                // 負方向に描くことで、残り時間の消費が時計回りに進んで見える
+                sweepAngle = -sweep,
                 useCenter = false,
                 topLeft = Offset(inset, inset),
                 size = arcSize,
