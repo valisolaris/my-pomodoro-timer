@@ -1,6 +1,6 @@
 package com.example.my_pomodolo_timer.model
 
-/** ステップの種別。作業=暖色 / 休憩=寒色 の表示に対応する。 */
+/** ステップの種別。リング色などの表示の出し分けに使う(色の割り当てはUI層の責務)。 */
 enum class StepType { WORK, BREAK }
 
 /** タイマーの1ステップ。時間は秒単位(例: 0:30 → 30秒、90:00 → 5400秒)。 */
