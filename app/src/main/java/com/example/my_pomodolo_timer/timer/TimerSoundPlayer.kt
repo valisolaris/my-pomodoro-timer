@@ -1,16 +1,17 @@
 package com.example.my_pomodolo_timer.timer
 
+import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.media.SoundPool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
@@ -19,105 +20,130 @@ import kotlin.math.sin
 enum class TimerSound {
     /** 作業終了5秒前からの毎秒カウントダウン(短いピッ) */
     COUNTDOWN,
-    /** 作業終了(→休憩)。下降する2音 */
+    /** 作業終了(0)=休憩へ。澄んだ高音「ピーン」 */
     WORK_END,
-    /** 休憩終了=作業開始(→作業)。澄んだ高音「ピーン」 */
+    /** 休憩終了=作業開始(→作業)。短い「ピー」 */
     BREAK_END,
     /** 全ステップ完了。上昇アルペジオ */
     FINISHED,
 }
 
 /**
- * AudioTrackで正弦波を合成してタイマー音を鳴らす。
+ * 正弦波を合成したPCMをWAV化し、SoundPoolで鳴らす。
  *
+ * - SoundPoolは短い効果音の低遅延・反復再生に適し、事前読み込み済みのため頭切れ・取りこぼしが起きにくい
+ *   (AudioTrackの毎回生成は起動遅延で頭切れ、ストリーミングはAPI31+の開始しきい値で鳴らない問題があった)。
  * - USAGE_ALARM で再生するため、着信サイレント(マナーモード)でもアラーム音量に従って鳴る。
  *   音量0なら無音になるだけでクラッシュはせず、画面フラッシュが視覚的に補う。
- * - PCMは音種ごとに一度だけ生成してキャッシュし、発音の遅延を抑える(システム音より応答が速い)。
- * - 使い終わったら必ず [release] を呼び、再生停止とスコープ終了を行うこと。
+ * - 使い終わったら必ず [release] を呼び、SoundPool解放・一時ファイル削除・スコープ終了を行うこと。
  */
-class TimerSoundPlayer {
+class TimerSoundPlayer(context: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pcmCache = HashMap<TimerSound, ShortArray>()
+    private val appContext: Context = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val soundPool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(MAX_STREAMS)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        .build()
+
+    // soundPool・コレクション・released へのアクセスはすべてこのロック下で直列化する
     private val lock = Any()
-    private var job: Job? = null
-    private var currentTrack: AudioTrack? = null
+    private val soundIds = HashMap<TimerSound, Int>()
 
-    /** 指定した音を鳴らす。前の音が鳴っていれば止めて鳴らし直す。 */
+    /** ロード完了した sampleId。play() はここに載った音だけ鳴らす(未完了/失敗は鳴らさない) */
+    private val readyIds = HashSet<Int>()
+    private val files = ArrayList<File>()
+    private var released = false
+
+    /** 同名ファイルでの新旧インスタンス間の書き込み/削除競合を避けるため、一時ファイル名をインスタンスごとに分ける */
+    private val instanceTag = UUID.randomUUID().toString().take(8)
+
+    init {
+        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
+            synchronized(lock) {
+                if (!released && status == 0) readyIds.add(sampleId)
+            }
+        }
+        // PCM生成・WAV書き出し・読み込みはI/Oスレッドで先行実施しておく(発音時には間に合う)
+        scope.launch { preload() }
+    }
+
+    /** 指定した音を鳴らす。未読み込み・解放後なら何もしない(クラッシュしない)。 */
     fun play(sound: TimerSound) {
-        stop()
-        val samples = synchronized(pcmCache) { pcmCache.getOrPut(sound) { render(sound) } }
-        job = scope.launch {
-            val track = runCatching { buildTrack(samples.size) }.getOrNull() ?: return@launch
-            // キャンセル確認・登録・再生開始をロック下で一体化する。分離すると、登録後 play() 前に
-            // stop() が割り込み、pause() 後にワーカーが play() してしまう(背面化後に短く発音する)
-            val started = synchronized(lock) {
-                if (!isActive) {
-                    runCatching { track.release() }
-                    false
-                } else {
-                    currentTrack = track
-                    runCatching {
-                        track.write(samples, 0, samples.size)
-                        track.play()
-                    }
-                    true
-                }
-            }
-            if (!started) return@launch
-            try {
-                // 再生し終わるまで待つ(キャンセルされたらfinallyで停止・解放)
-                delay(samples.size * 1000L / SAMPLE_RATE + TAIL_MILLIS)
-            } finally {
-                // 停止・解放はロック下で一度だけ行い、stop()との二重解放やuse-after-releaseを防ぐ
-                synchronized(lock) {
-                    runCatching { track.stop() }
-                    runCatching { track.release() }
-                    if (currentTrack === track) currentTrack = null
-                }
-            }
-        }
-    }
-
-    /** 鳴っている音を止める。再生中なら即座に無音化し、解放は再生コルーチンのfinallyに任せる。 */
-    fun stop() {
-        job?.cancel()
-        job = null
         synchronized(lock) {
-            currentTrack?.let { runCatching { it.pause() } }
+            if (released) return
+            val id = soundIds[sound] ?: return
+            if (id !in readyIds) return // ロード未完了/失敗
+            runCatching { soundPool.play(id, 1f, 1f, 1, 0, 1f) }
         }
     }
 
-    /** 破棄時に呼ぶ。再生を止め、スコープを終了する。 */
-    fun release() {
-        stop()
-        scope.cancel()
+    /** 鳴っている音を止める(背面化時など)。 */
+    fun stop() {
+        synchronized(lock) {
+            if (released) return
+            runCatching { soundPool.autoPause() }
+        }
     }
 
-    private fun buildTrack(sampleCount: Int): AudioTrack =
-        AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(sampleCount * BYTES_PER_SAMPLE)
-            .build()
+    /** 破棄時に呼ぶ。SoundPoolを解放し、一時ファイルを削除し、スコープを終了する。 */
+    fun release() {
+        val toDelete = synchronized(lock) {
+            if (released) return
+            released = true
+            runCatching { soundPool.release() }
+            soundIds.clear()
+            readyIds.clear()
+            val copy = ArrayList(files)
+            files.clear()
+            copy
+        }
+        scope.cancel()
+        toDelete.forEach { runCatching { it.delete() } }
+    }
+
+    /** 各音をWAVにしてcacheDirへ書き出し、SoundPoolへ読み込む。 */
+    private fun preload() {
+        for (sound in TimerSound.entries) {
+            // ファイル書き出し(I/O)はロードの前にlock外で行い、stop/releaseを待たせない
+            val pcm = render(sound)
+            val file = File(appContext.cacheDir, "timer_sound_${sound.name}_$instanceTag.wav")
+            val written = runCatching { file.writeBytes(pcmToWav(pcm)) }.isSuccess
+            if (!written) {
+                runCatching { file.delete() } // 部分書き込みファイルを残さない
+                continue
+            }
+            synchronized(lock) {
+                if (released) {
+                    runCatching { file.delete() }
+                    return
+                }
+                val id = runCatching { soundPool.load(file.absolutePath, 1) }.getOrNull()
+                if (id != null && id != 0) {
+                    soundIds[sound] = id
+                    files.add(file)
+                } else {
+                    runCatching { file.delete() } // ロード失敗時もファイルを残さない
+                }
+            }
+        }
+    }
 
     /** 音種ごとのPCMを組み立てる。 */
     private fun render(sound: TimerSound): ShortArray = when (sound) {
+        // 作業の残り5..1秒: 短いピッ
         TimerSound.COUNTDOWN -> tone(880.0, 120)
-        TimerSound.WORK_END -> tone(784.0, 160) + silence(40) + tone(523.0, 240)
-        TimerSound.BREAK_END -> tone(1175.0, 550, fadeOut = true)
+        // 作業終了(0)→休憩: ピーン(澄んだ高音・余韻あり)
+        TimerSound.WORK_END -> tone(1175.0, 550, fadeOut = true)
+        // 休憩終了=作業開始: 短いピー
+        TimerSound.BREAK_END -> tone(988.0, 180)
+        // 全完了: 上昇アルペジオ
         TimerSound.FINISHED ->
             tone(523.0, 140) + tone(659.0, 140) + tone(784.0, 140) + tone(1047.0, 420, fadeOut = true)
     }
@@ -141,12 +167,33 @@ class TimerSoundPlayer {
         return out
     }
 
-    private fun silence(durationMs: Int): ShortArray = ShortArray(SAMPLE_RATE * durationMs / 1000)
+    /** 16bitモノラルPCMを最小限のWAV(RIFF)バイト列にする。 */
+    private fun pcmToWav(pcm: ShortArray): ByteArray {
+        val dataSize = pcm.size * BYTES_PER_SAMPLE
+        val byteRate = SAMPLE_RATE * BYTES_PER_SAMPLE // モノラル
+        val buffer = ByteBuffer.allocate(WAV_HEADER_SIZE + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(36 + dataSize)
+        buffer.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(16) // fmtチャンク長(PCM)
+        buffer.putShort(1.toShort()) // フォーマット=PCM
+        buffer.putShort(1.toShort()) // チャンネル=モノラル
+        buffer.putInt(SAMPLE_RATE)
+        buffer.putInt(byteRate)
+        buffer.putShort(BYTES_PER_SAMPLE.toShort()) // ブロックアライン(モノラル16bit=2)
+        buffer.putShort(16.toShort()) // ビット深度
+        buffer.put("data".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(dataSize)
+        for (sample in pcm) buffer.putShort(sample)
+        return buffer.array()
+    }
 
     companion object {
         private const val SAMPLE_RATE = 44100
         private const val BYTES_PER_SAMPLE = 2
+        private const val WAV_HEADER_SIZE = 44
         private const val AMPLITUDE = 0.6
-        private const val TAIL_MILLIS = 60L
+        private const val MAX_STREAMS = 2
     }
 }

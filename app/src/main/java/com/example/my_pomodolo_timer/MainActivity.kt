@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,7 +51,8 @@ class MainActivity : ComponentActivity() {
                 KeepScreenOn(enabled = state.phase == TimerPhase.RUNNING)
 
                 // イベント種別に応じて合成音を鳴らし、切替/完了では画面も一瞬フラッシュさせる
-                val player = remember { TimerSoundPlayer() }
+                val context = LocalContext.current
+                val player = remember { TimerSoundPlayer(context) }
                 DisposableEffect(player) {
                     onDispose { player.release() }
                 }
