@@ -50,10 +50,11 @@
   - 画面の表示変化での通知(リング色変化はステップ1で対応済み)。加えて切替/完了時に短いフラッシュ
   - スリープ防止(KEEP_SCREEN_ON、動作中のみ)
   - 設計方針(ユーザー確認済み): バックグラウンド動作は**フォアグラウンドのみ**(Foreground Serviceなし)。非表示中はtickを止め、復帰時に `elapsedRealtime` から経過分を消化
-- [ ] **ステップ3: 設定とプリセット**
+- [x] **ステップ3: 設定とプリセット**
   - プリセット編集画面(ステップ追加・削除・並べ替え、繰り返し回数、分:秒入力)
   - 名前付きプリセットの保存・切り替え(最大20個)
   - タスク名入力
+  - エミュレータで動作確認しクローズ(2026-06-14)。プリセット自体の削除/並べ替えは仕様未記載で未実装
 - [ ] **ステップ4: 仕上げ**
   - 完了画面(おつかれさま表示)
   - アプリアイコン
@@ -156,4 +157,6 @@
   - **データ層(コミット 28591bc)**: `Preset` に id/taskName 追加・`@Serializable` 化、`validate()`(名前必須・ステップ1〜30・繰り返し1〜99・0秒禁止)、`DefaultPresets`。永続化 `PresetRepository`(DataStore Preferences)/`PresetSerializer`/`PresetMutations`(upsert·delete·reorder 純粋関数)。ユニットテスト3本。Codex指摘5件中4件採用(decodeをnull化し破損時はデフォルト退避/select存在ガード/reorder重複除去/`dataStore.data`のIOException catch)、id無し旧JSONの後方互換1件は永続化を本コミットで新規導入のため見送り
   - **3a(VM↔リポジトリ連携+プリセット切替)**: Navigation Compose導入(timer/presets)。`TimerViewModel` をリポジトリ駆動化し、`combine(presets, selectedPresetId)` でアクティブプリセットを解決、別IDへ切り替わったら新プリセット先頭へリセット(ユーザー確定: **いつでも切替可・リセット**)。プロセス死復元用に `SavedStateHandle` へプリセットJSONスナップショットを保存。`PresetsViewModel`/`PresetsScreen` 新設。タイマーVM・音・ライフサイクル連動を**NavHost上(Activityスコープ)**に置き遷移中も継続。Codex指摘4件: 高(select書き込みがpop後にキャンセルされ得る)→`TimerViewModel.selectPreset`(Activityスコープ)へ移管、中(初回解決前の開始)→`presetResolved` ガード、低(戻り時の誤フラッシュ)→基準値化、を採用。中1件(同一IDで内容変更時のuiState再構築)は編集機能のある**3bへ繰延**
   - **3b(プリセット編集画面)/2026-06-14**: `EditPresetViewModel`/`EditPresetScreen` 新設。新規作成・編集(名前・タスク名・繰り返し、ステップの種別チップ・分/秒フィールド・追加/削除/上下移動)、保存時 `validate()`→`upsert`、上限/エラー表示。`edit?presetId={…}` ルート(引数なし=新規)。`TimerUiState` に taskName 追加しタイマー上部はタスク名優先表示。繰延していた #3(同一ID内容変更時のuiState再構築)を本対応。UX確定: 時間=分/秒の数値フィールド、並べ替え=上下ボタン。Codexレビュー2巡——初回5件(新規保存の重複/SharedFlow消失/対象なし/key=index/繰り返し切り捨て)を全採用(新規ID確定+isSaving、Done状態化、対象なしはDone、StepDraft安定key、3桁許容)、再レビューで保存フローの中3件(保存中の編集・戻る抑止、upsert例外処理)を追加採用・低1件(ドラフトのプロセス死永続化)は見送り
-  - ステップ3は**コード面で完了・レビュー済み**。ユーザーのエミュレータ動作確認(手順5)を経てクローズ予定。プリセット削除/プリセット並べ替えは確定仕様に明記が無く今回は未実装(必要なら追加検討)
+  - ステップ3は**コード面で完了・レビュー済み**。プリセット削除/プリセット並べ替えは確定仕様に明記が無く今回は未実装(必要なら追加検討)
+- 2026-06-14: ユーザーがエミュレータ(タブレット横向き)で動作確認しOK。**ステップ3をクローズ**。次はステップ4(完了画面・アプリアイコン・実機最終確認)。
+  - 環境メモ: `installDebug`/`./gradlew` 実行には `JAVA_HOME` を Android Studio 同梱JBRに設定する必要あり。Claude Codeの `!` プレフィックスは bash 実行のため `.\gradlew.bat` ではなく `./gradlew.bat`。エミュレータが複数/offlineだと install が失敗するので online の1台に `adb -s <serial> install -r` するのが確実
