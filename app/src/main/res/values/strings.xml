@@ -14,4 +14,29 @@
     <string name="presets_title">プリセット</string>
     <string name="back_button">戻る</string>
     <string name="preset_summary">%1$dステップ ・ %2$d周</string>
+
+    <!-- プリセット編集画面 -->
+    <string name="new_preset_button">新規作成</string>
+    <string name="edit_preset_button">編集</string>
+    <string name="new_preset_title">新規プリセット</string>
+    <string name="edit_preset_title">プリセットを編集</string>
+    <string name="save_button">保存</string>
+    <string name="preset_name_label">名前</string>
+    <string name="preset_taskname_label">タスク名(任意)</string>
+    <string name="preset_repeat_label">繰り返し回数</string>
+    <string name="steps_header">ステップ</string>
+    <string name="step_minutes_unit">分</string>
+    <string name="step_seconds_unit">秒</string>
+    <string name="add_step_button">ステップを追加</string>
+    <string name="move_up_button">上へ</string>
+    <string name="move_down_button">下へ</string>
+    <string name="delete_step_button">削除</string>
+    <!-- バリデーション・保存エラー -->
+    <string name="error_blank_name">名前を入力してください</string>
+    <string name="error_no_steps">ステップを1つ以上にしてください</string>
+    <string name="error_too_many_steps">ステップは最大%1$d個までです</string>
+    <string name="error_non_positive_duration">時間が0のステップがあります</string>
+    <string name="error_invalid_repeat">繰り返しは%1$d〜%2$d回にしてください</string>
+    <string name="error_too_many_presets">プリセットは最大%1$d個までです</string>
+    <string name="error_save_failed">保存に失敗しました。もう一度お試しください</string>
 </resources>

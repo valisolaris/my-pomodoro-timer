@@ -23,11 +23,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.my_pomodolo_timer.data.PresetRepository
+import com.example.my_pomodolo_timer.presets.EditPresetViewModel
 import com.example.my_pomodolo_timer.presets.PresetsViewModel
+import com.example.my_pomodolo_timer.ui.EditPresetScreen
 import com.example.my_pomodolo_timer.timer.TimerEvent
 import com.example.my_pomodolo_timer.timer.TimerPhase
 import com.example.my_pomodolo_timer.timer.TimerSound
@@ -42,6 +46,11 @@ import kotlinx.coroutines.launch
 private object Routes {
     const val TIMER = "timer"
     const val PRESETS = "presets"
+
+    /** 編集画面。presetId無し=新規。 */
+    const val EDIT = "edit?${EditPresetViewModel.ARG_PRESET_ID}={${EditPresetViewModel.ARG_PRESET_ID}}"
+    const val EDIT_NEW = "edit"
+    fun editRoute(id: String) = "edit?${EditPresetViewModel.ARG_PRESET_ID}=$id"
 }
 
 class MainActivity : ComponentActivity() {
@@ -127,6 +136,26 @@ class MainActivity : ComponentActivity() {
                                 viewModel.selectPreset(id)
                                 navController.popBackStack()
                             },
+                            onCreate = { navController.navigate(Routes.EDIT_NEW) },
+                            onEdit = { id -> navController.navigate(Routes.editRoute(id)) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(
+                        route = Routes.EDIT,
+                        arguments = listOf(
+                            navArgument(EditPresetViewModel.ARG_PRESET_ID) {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                        ),
+                    ) {
+                        val editViewModel: EditPresetViewModel =
+                            viewModel(factory = EditPresetViewModel.factory(repository))
+                        EditPresetScreen(
+                            viewModel = editViewModel,
+                            onDone = { navController.popBackStack() },
                             onBack = { navController.popBackStack() },
                         )
                     }

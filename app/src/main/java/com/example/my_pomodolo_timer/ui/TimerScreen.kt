@@ -128,8 +128,8 @@ private fun PortraitLayout(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // ステップ3でタスク名入力に置き換える。それまではプリセット名を表示
-        TitleText(state.presetName)
+        // タスク名があれば優先表示、無ければプリセット名
+        TitleText(state.taskName.ifBlank { state.presetName })
         Spacer(Modifier.weight(1f))
         TimerRingSection(state, Modifier.fillMaxWidth(0.78f))
         Spacer(Modifier.height(40.dp))
@@ -169,7 +169,7 @@ private fun LandscapeLayout(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            TitleText(state.presetName)
+            TitleText(state.taskName.ifBlank { state.presetName })
             Spacer(Modifier.height(24.dp))
             StepIndicator(
                 stepIndex = state.stepIndex,
@@ -367,6 +367,7 @@ private const val FLASH_DURATION_MILLIS = 450
 private fun previewState() = TimerUiState(
     phase = TimerPhase.RUNNING,
     presetName = SamplePreset.name,
+    taskName = "資格の勉強",
     stepType = StepType.WORK,
     stepIndex = 0,
     stepCount = 2,

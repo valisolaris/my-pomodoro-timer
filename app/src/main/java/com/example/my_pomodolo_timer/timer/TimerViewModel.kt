@@ -43,6 +43,8 @@ sealed interface TimerEvent {
 data class TimerUiState(
     val phase: TimerPhase,
     val presetName: String,
+    /** タイマー上部に表示するタスク名。空ならpresetNameを表示する(UI層で解決)。 */
+    val taskName: String,
     val stepType: StepType,
     /** 0始まりのステップ位置 */
     val stepIndex: Int,
@@ -116,15 +118,23 @@ class TimerViewModel(
      */
     private fun onActivePresetResolved(resolved: Preset) {
         presetResolved = true
-        if (resolved.id == preset.id) {
-            // ステップ3aでは編集機能が無く内容は不変なので、参照更新のみで安全。
-            // ステップ3bで編集を入れる際は、同一IDでも内容差分があればuiState/位置/残り時間の
-            // 再構築(動作中はセッション維持の可否を含む)をここで扱う必要がある
-            preset = resolved
-            persist()
-        } else {
+        val prev = preset
+        // 別プリセットへの切替、または同一プリセットでもステップ/繰り返し(タイマー機構)が変わった編集は、
+        // 現在位置が無効になるので新内容の先頭へリセットする
+        val mechanicsChanged = resolved.steps != prev.steps || resolved.repeatCount != prev.repeatCount
+        if (resolved.id != prev.id || mechanicsChanged) {
             switchTo(resolved)
+        } else {
+            // 同一ID・機構同一(名前/タスク名だけの変更、または不変)。タイマー位置は維持し表示だけ更新
+            preset = resolved
+            refreshDisplayFromPreset()
+            persist()
         }
+    }
+
+    /** プリセットの名前/タスク名の変更を表示へ反映する(タイマーの進行状態は変えない)。 */
+    private fun refreshDisplayFromPreset() {
+        _uiState.update { it.copy(presetName = preset.name, taskName = preset.taskName) }
     }
 
     /** プリセット選択画面からの選択を永続化する。viewModelScopeはActivityスコープで遷移・構成変更でも中断されない。 */
@@ -337,6 +347,7 @@ class TimerViewModel(
         return TimerUiState(
             phase = TimerPhase.IDLE,
             presetName = preset.name,
+            taskName = preset.taskName,
             stepType = first.type,
             stepIndex = 0,
             stepCount = preset.steps.size,
@@ -389,6 +400,7 @@ class TimerViewModel(
         _uiState.value = TimerUiState(
             phase = phase,
             presetName = preset.name,
+            taskName = preset.taskName,
             stepType = step.type,
             stepIndex = stepIndex,
             stepCount = preset.steps.size,

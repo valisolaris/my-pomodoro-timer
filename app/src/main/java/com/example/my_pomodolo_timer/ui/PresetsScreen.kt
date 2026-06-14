@@ -36,6 +36,8 @@ import com.example.my_pomodolo_timer.ui.theme.MypomodolotimerTheme
 fun PresetsScreen(
     state: PresetsViewModel.UiState,
     onSelect: (String) -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -46,6 +48,9 @@ fun PresetsScreen(
                 title = { Text(stringResource(R.string.presets_title)) },
                 navigationIcon = {
                     TextButton(onClick = onBack) { Text(stringResource(R.string.back_button)) }
+                },
+                actions = {
+                    TextButton(onClick = onCreate) { Text(stringResource(R.string.new_preset_button)) }
                 },
             )
         },
@@ -61,6 +66,7 @@ fun PresetsScreen(
                     preset = preset,
                     selected = preset.id == state.selectedId,
                     onClick = { onSelect(preset.id) },
+                    onEdit = { onEdit(preset.id) },
                 )
             }
         }
@@ -72,13 +78,14 @@ private fun PresetRow(
     preset: Preset,
     selected: Boolean,
     onClick: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 選択状態を示すラジオ。行全体タップでも選択できるようonClickは行と共通
@@ -96,6 +103,8 @@ private fun PresetRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        // 編集導線。行タップ(選択)とは別アクション
+        TextButton(onClick = onEdit) { Text(stringResource(R.string.edit_preset_button)) }
     }
 }
 
@@ -109,6 +118,8 @@ private fun PresetsScreenPreview() {
                 selectedId = DefaultPresets.first().id,
             ),
             onSelect = {},
+            onCreate = {},
+            onEdit = {},
             onBack = {},
         )
     }
